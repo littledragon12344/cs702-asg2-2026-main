@@ -2,6 +2,8 @@
 
 ## Prerequisites
 
+### MACOS Environment
+
 This project uses [pixi](https://prefix.dev/) to manage the environment.
 If you don't have pixi installed:
 
@@ -15,6 +17,25 @@ Install all dependencies (declared in `pixi.toml`):
 pixi install
 ```
 
+### WindowOS Environment
+
+This project also uses standard VSCode venv to manage the environenment.
+
+Create and start the virtual environment:
+
+```bash
+python -m venv .venv
+.venv\Scripts\activate.bat
+```
+
+Install all dependencies (declared in `requirements.txt`):
+
+```bash
+pip install -r requirements.txt
+```
+
+###
+
 Dependencies include pygame and stljax for Problem 1 & 2, and mediapipe and opencv-python for Problem 3.
 
 ---
@@ -23,9 +44,18 @@ Dependencies include pygame and stljax for Problem 1 & 2, and mediapipe and open
 
 ### Run the game
 
+#### MACOS with `pixi`
 ```bash
 pixi run python problem1/game.py
 ```
+
+#### WindowOS with VSCode
+
+```bash
+py problem1\game.py
+```
+
+####
 
 The game opens a pygame window. Use the keyboard to interact:
 
