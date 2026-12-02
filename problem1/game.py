@@ -115,9 +115,10 @@ def check_collision(bird: Bird, pipe: Pipe) -> bool:
 # ---------------------------------------------------------------------------
 @dataclass
 class PIDController:
-    Kp: float = 1.5
-    Ki: float = 0.001
-    Kd: float = 0.5
+    # highscore: 74, kp: 2.8, ki: 0.4, kd: 3.0
+    Kp: float = 2.8         # proportional - current height error
+    Ki: float = 0.4000      # integral - accumulated past error
+    Kd: float = 3.0         # derivative - dampling/velocity
     error_accumulator: float = 0.0
     prev_error: float = 0.0
     max_accumulator: float = 200.0
@@ -149,29 +150,34 @@ class PIDController:
             Clamped control signal in [umin, umax].
         """
         error = set_point - process_var
+        
+        # 1. Accumulate error over time and clamp to prevent integral windup
+        # during large pipe height transitions or game resets.
+        self.error_accumulator += error * self.dt
+        self.error_accumulator = max(
+            -self.max_accumulator,
+            min(self.max_accumulator, self.error_accumulator),
+        )
+        
+        # 2. Derivative via negative vertical velocity (-vy) rather than
+        # finite-difference error derivative to avoid derivative kick when a
+        # new random pipe height shifts set_point instantaneously.
+        derivative = -velocity
+        
+        # 3. Combine proportional, integral, and derivative control terms.
+        u = (
+            self.Kp * error
+            + self.Ki * self.error_accumulator
+            + self.Kd * derivative
+        )
+        
+        # 4. Enforce physical/actuator acceleration bounds.
+        u_clamped = max(umin, min(umax, u))
 
-        # TODO (1.1): Implement the PID control algorithm.
-        #
-        #   Steps:
-        #     1. Accumulate error for the integral term:
-        #          self.error_accumulator += error * self.dt
-        #        Apply anti-windup by clamping to ±self.max_accumulator.
-        #
-        #     2. Compute derivative term.  Two options:
-        #          a) Finite difference:  (error - self.prev_error) / self.dt
-        #          b) Velocity feedback:  -velocity   (avoids derivative kick)
-        #
-        #     3. Combine terms:
-        #          u = Kp * error + Ki * error_accumulator + Kd * derivative
-        #
-        #     4. Clamp output to [umin, umax].
-        #
-        #     5. Update self.prev_error = error before returning.
-        #
-        # Adjust the Kp, Ki, Kd parameters to achieve good performance (stable flight,
-        # responsive control, minimal overshoot).
-        # Remove or replace the line below once you implement the algorithm.
-        return 0.0
+        # 5. Record current error for state consistency across time steps.
+        self.prev_error = error
+        
+        return u_clamped
 
 
 # ---------------------------------------------------------------------------
@@ -183,7 +189,7 @@ class MPCController:
     Optimizes a sequence of control inputs over a finite prediction horizon
     by simulating the bird dynamics and minimising a cost function.
     """
-
+    # highscore: 120
     def __init__(
         self,
         horizon: int = 30,
@@ -242,25 +248,83 @@ class MPCController:
         Returns:
             Scalar cost (lower is better).
         """
-        # TODO (1.2): Design a meaningful cost function.
-        #
-        #   Suggested terms:
-        #     - Tracking error:  sum((y - target)**2 for y, _ in states)
-        #     - Control effort:  sum(u**2 for u in inputs)  * weight
-        #     - Terminal cost:   extra weight on the final state error
-        #     - Safety penalty:  large value if y hits 0 or WINDOW_HEIGHT
-        #
-        # Placeholder: tracking error only (no effort penalty).
-        total = sum((y - target) ** 2 for y, _ in states)
+        
+        tracking_weight = 1.0
+        terminal_weight = 3.0
+        effort_weight = 0.002
+        smoothness_weight = 0.005
+        boundary_penalty = 1e6
+
+        total = 0.0
+        prev_u = inputs[0] if inputs else 0.0
+
+        for idx, ((y, _vy), u) in enumerate(zip(states, inputs)):
+            err = y - target
+            step_weight = terminal_weight if idx == len(states) - 1 else tracking_weight
+            total += step_weight * (err * err)
+            total += effort_weight * (u * u)
+            total += smoothness_weight * ((u - prev_u) ** 2)
+            prev_u = u
+
+            # Penalize hitting or crossing floor/ceiling limits
+            if y <= 5.0 or y >= WINDOW_HEIGHT - 5.0:
+                total += boundary_penalty
+        
         return total
 
-    def _optimize(self, y0: float, vy0: float, target: float) -> list[float]:
+    def _optimize(
+        self, 
+        y0: float, 
+        vy0: float, 
+        target: float,
+        umin: float | None = None,
+        umax: float | None = None,
+    ) -> list[float]:
         """Find the input sequence that minimises self._cost().
 
         TODO (1.2): Replace this stub with a real optimisation method.
         """
         # Stub: return zero inputs (bird will fall).
-        return [0.0] * self.horizon
+        # return [0.0] * self.horizon
+        
+        lo = self.umin if umin is None else umin
+        hi = self.umax if umax is None else umax
+
+        def clamp_seq(seq: list[float]) -> list[float]:
+            return [max(lo, min(hi, val)) for val in seq]
+
+        # Seed with shifted previous plan or gravity-compensating baseline
+        if len(self._last_inputs) == self.horizon:
+            best_seq = clamp_seq(self._last_inputs)
+        else:
+            best_seq = clamp_seq([-GRAVITY] * self.horizon)
+
+        best_cost = self._cost(self._simulate(y0, vy0, best_seq), target, best_seq)
+
+        # Deterministic/fast local coordinate & multi-step perturbations
+        step_sizes = [120.0, 60.0, 25.0]
+        for step in step_sizes:
+            for t in range(0, self.horizon, 2):
+                for delta in (-step, step):
+                    cand = list(best_seq)
+                    cand[t] = max(lo, min(hi, cand[t] + delta))
+                    c = self._cost(self._simulate(y0, vy0, cand), target, cand)
+                    if c < best_cost:
+                        best_cost = c
+                        best_seq = cand
+
+        # Random local exploration around best_seq
+        for _ in range(40):
+            cand = [
+                max(lo, min(hi, u + random.gauss(0.0, 45.0)))
+                for u in best_seq
+            ]
+            c = self._cost(self._simulate(y0, vy0, cand), target, cand)
+            if c < best_cost:
+                best_cost = c
+                best_seq = cand
+
+        return best_seq
 
     # ------------------------------------------------------------------
     # Public interface (same signature as PIDController.calc_input)
@@ -289,10 +353,10 @@ class MPCController:
         self._last_inputs = self._last_inputs[1:] + [0.0]
 
         # TODO (1.2): Call self._optimize and store the result.
-        best_inputs = self._optimize(process_var, velocity, set_point)
+        best_inputs = self._optimize(process_var, velocity, set_point, umin, umax)
         self._last_inputs = best_inputs
 
-        return best_inputs[0]
+        return max(umin, min(umax, best_inputs[0]))
 
 
 # ---------------------------------------------------------------------------
@@ -335,6 +399,8 @@ def calculate_control_signal(bird: Bird, pipe: Pipe, controller) -> float:
     )
 
 
+FLAP_DECAY_TIME: float = 0.16  # seconds over which a human SPACE press decays
+
 # ---------------------------------------------------------------------------
 # 1.3  Human-in-the-Loop control signal
 # ---------------------------------------------------------------------------
@@ -344,8 +410,16 @@ def calculate_control_signal_human(
     controller,
     human_flap: bool,
     alpha: float = 0.5,
+    flap_boost: float = 0.0,
+    umin: float = -500.0,
+    umax: float = 500.0,
 ) -> float:
     """Blend the human's flap input with an automated controller's output.
+
+    Combines:
+      1. Shaped human flap input (smoothly decayed envelope + over-flap filtering).
+      2. Automated controller output (PID or MPC).
+      3. Adaptive autonomy weight ``effective_alpha`` that increases AI assistance when approaching a pipe, drifting off-center, or nearing screen bounds.
 
     Args:
         bird:        Current bird state.
@@ -354,15 +428,47 @@ def calculate_control_signal_human(
         human_flap:  True if the human pressed the flap key this frame.
         alpha:       Weight for the human input in [0, 1].
                      alpha=1 → pure human, alpha=0 → pure controller.
+        flap_boost:  Remaining normalized flap decay in [0, 1].
+        umin:        Minimum control acceleration.
+        umax:        Maximum control acceleration.
 
     Returns:
-        Blended control signal.
+        Tuple of ``(blended_control, effective_alpha)`` for actuation and HUD display.
     """
-    human_signal = FLAP_FORCE if human_flap else 0.0
+    base_alpha = max(0.0, min(1.0, alpha))
+    boost = 1.0 if human_flap else max(0.0, min(1.0, flap_boost))
+
+    # 1. Shape human acceleration command from the decayed flap envelope
+    peak_human_accel = 380.0
+    human_signal = peak_human_accel * boost
+
+    # 2. Input filtering: attenuate upward human bursts if already high in the gap
+    # and climbing fast to prevent ceiling/top-pipe overshoot.
+    current_height = bird.y + bird.h / 2.0
+    gap_center = pipe.h + pipe.gap / 2.0
+    height_error = gap_center - current_height
+
+    if human_signal > 0.0 and height_error < -pipe.gap * 0.2 and bird.vy > 20.0:
+        human_signal *= 0.25
+
+    # 3. Compute automated controller suggestion (PID or MPC)
     auto_signal = calculate_control_signal(bird, pipe, controller)
 
-    # TODO (1.3): Design a blending / filtering strategy.
-    return 0
+    # 4. Adaptive assistance: increase AI share (reduce effective_alpha) near
+    # pipes, large tracking errors, or floor/ceiling boundaries.
+    distance_to_pipe = max(0.0, pipe.x - (bird.x + bird.w))
+    proximity_risk = max(0.0, min(1.0, 1.0 - distance_to_pipe / 180.0))
+    error_risk = max(0.0, min(1.0, abs(height_error) / (pipe.gap * 0.6)))
+    boundary_risk = 1.0 if (bird.y < 50.0 or bird.y > WINDOW_HEIGHT - 50.0) else 0.0
+
+    # Up to 55% of the human's share can be temporarily yielded to AI in high-risk zones
+    danger_factor = min(1.0, 0.45 * proximity_risk + 0.45 * error_risk + 0.5 * boundary_risk)
+    effective_alpha = base_alpha * (1.0 - 0.55 * danger_factor)
+
+    # 5. Blend and clamp
+    blended = effective_alpha * human_signal + (1.0 - effective_alpha) * auto_signal
+    blended_clamped = max(umin, min(umax, blended))
+    return blended_clamped, effective_alpha
 
 
 # ---------------------------------------------------------------------------
@@ -405,6 +511,11 @@ def main() -> None:
 
     mode_idx = 0  # start in manual mode; cycle with M key
     mode = MODES[mode_idx]
+    
+    alpha = 0.6  # default base human weight for human_in_loop
+    effective_alpha = alpha
+    flap_timer = 0.0
+    assist_backend = "pid"  # toggle between "pid" and "mpc" in human_in_loop with B
 
     pid = PIDController()
     mpc = MPCController()
@@ -418,6 +529,7 @@ def main() -> None:
 
     while running:
         dt = clock.tick(FPS) / 1000.0
+        flap_timer = max(0.0, flap_timer - dt)
 
         human_flap = False
         for event in pygame.event.get():
@@ -432,7 +544,22 @@ def main() -> None:
                 elif event.key == pygame.K_m:
                     mode_idx = (mode_idx + 1) % len(MODES)
                     mode = MODES[mode_idx]
+                    flap_timer = 0.0
+                    pid.reset()
                     print(f"[mode] {mode}")
+                elif event.key == pygame.K_b:
+                    assist_backend = "mpc" if assist_backend == "pid" else "pid"
+                    pid.reset()
+                    print(f"[assist_backend] {assist_backend}")
+                elif event.key == pygame.K_LEFTBRACKET:
+                    alpha = round(max(0.0, alpha - 0.1), 2)
+                    print(f"[alpha] {alpha:.1f}")
+                elif event.key == pygame.K_RIGHTBRACKET:
+                    alpha = round(min(1.0, alpha + 0.1), 2)
+                    print(f"[alpha] {alpha:.1f}")
+                elif pygame.K_0 <= event.key <= pygame.K_9:
+                    alpha = (event.key - pygame.K_0) / 10.0
+                    print(f"[alpha] {alpha:.1f}")
                 elif event.key == pygame.K_SPACE:
                     if mode == "manual":
                         bird.vy = (
@@ -440,6 +567,7 @@ def main() -> None:
                         )  # cancel downward momentum, then flap
                     elif mode == "human_in_loop":
                         human_flap = True
+                        flap_timer = FLAP_DECAY_TIME
 
         # --- Compute control ---
         if mode == "manual":
@@ -449,7 +577,17 @@ def main() -> None:
         elif mode == "mpc":
             control = calculate_control_signal(bird, pipe, mpc)
         elif mode == "human_in_loop":
-            control = calculate_control_signal_human(bird, pipe, pid, human_flap)
+            # control = calculate_control_signal_human(bird, pipe, pid, human_flap)
+            assist_ctrl = pid if assist_backend == "pid" else mpc
+            flap_boost = flap_timer / FLAP_DECAY_TIME if FLAP_DECAY_TIME > 0 else 0.0
+            control, effective_alpha = calculate_control_signal_human(
+                bird,
+                pipe,
+                assist_ctrl,
+                human_flap=human_flap,
+                alpha=alpha,
+                flap_boost=flap_boost,
+            )
         else:
             control = 0.0
 
@@ -470,8 +608,17 @@ def main() -> None:
         screen.fill(BG_COLOR)
         draw_pipe(screen, pipe)
         draw_bird(screen, bird)
+        if mode == "human_in_loop":
+            hud_text = (
+                f"Score: {score}  Mode: {mode} ({assist_backend})  "
+                f"alpha: {alpha:.1f} (eff: {effective_alpha:.2f})  "
+                f"\n[M=mode B=backend [1-9]=alpha SPACE=flap R=reset]"
+            )
+        else:
+            hud_text = f"Score: {score}    Mode: {mode}    (M=cycle  R=reset  SPACE=flap  ESC=quit)"
+        
         hud = font.render(
-            f"Score: {score}    Mode: {mode}    (M=cycle  R=reset  SPACE=flap  ESC=quit)",
+            hud_text,
             True,
             (0, 0, 0),
         )
