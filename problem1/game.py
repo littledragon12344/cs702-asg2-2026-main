@@ -281,12 +281,7 @@ class MPCController:
         umax: float | None = None,
     ) -> list[float]:
         """Find the input sequence that minimises self._cost().
-
-        TODO (1.2): Replace this stub with a real optimisation method.
         """
-        # Stub: return zero inputs (bird will fall).
-        # return [0.0] * self.horizon
-        
         lo = self.umin if umin is None else umin
         hi = self.umax if umax is None else umax
 
@@ -352,7 +347,7 @@ class MPCController:
         # Warm-start: shift previous solution left and pad with zero.
         self._last_inputs = self._last_inputs[1:] + [0.0]
 
-        # TODO (1.2): Call self._optimize and store the result.
+        # Call self._optimize and store the result.
         best_inputs = self._optimize(process_var, velocity, set_point, umin, umax)
         self._last_inputs = best_inputs
 
