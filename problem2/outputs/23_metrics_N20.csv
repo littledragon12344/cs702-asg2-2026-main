@@ -1,0 +1,13 @@
+,original,optimized
+rho_bundle,-157.01,6.46
+rho_sep,-3.69,5.06
+rho_smooth,-0.0,2.64
+rho_pos,-104.96,10.0
+mean_bundle_spread_px,67.8,26.48
+min_pair_dist_px,1.31,10.06
+overlap_frames_pct,35.0,0.0
+max_accel_px,15.0,12.36
+mean_accel_px,1.04,1.35
+mean_dev_from_input_px,0.0,19.06
+rho_view_sep_front,-4.26,-4.76
+screen_overlap_frames_pct_front,43.33,46.67

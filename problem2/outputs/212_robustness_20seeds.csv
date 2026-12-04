@@ -1,0 +1,5 @@
+N,separation_mean,separation_std,separation_sat_rate,bundling_mean,bundling_std,bundling_sat_rate,smoothness_mean,smoothness_std,smoothness_sat_rate
+2,23.62,21.85,0.85,-41.87,32.31,0.05,3.27,2.57,0.9
+3,10.1,14.76,0.8,-61.14,22.48,0.0,2.74,1.75,0.95
+5,-0.72,3.69,0.3,-70.86,15.03,0.0,2.5,1.91,0.85
+10,-3.87,0.45,0.0,-83.96,17.63,0.0,0.42,2.44,0.6
