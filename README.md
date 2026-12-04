@@ -111,6 +111,15 @@ cd problem2
 
 All the code that you have to implement are placed inside the `problem2.ipynb` file. Fill out the parts marked as `TODO`.
 
+### Problem 2 submission
+
+- Code: `problem2/problem2.ipynb` (Parts 2.1 to 2.3, already executed, so the plots show on GitHub). Run all cells from top to bottom to reproduce (about 2 minutes on CPU). The last cell renders the comparison videos and needs `ffmpeg`.
+- Report: `problem2/Problem2_Report.docx`
+- Figures: `problem2/figures/` (every plot the notebook makes, saved as PNG)
+- Result tables: `problem2/outputs/*.csv`
+- Animations for the viewer: `problem2/outputs/*_original.json` and `*_optimized.json`, e.g. `pixi run python problem2/animate.py problem2/outputs/222_optimized.json`
+- 3D Rerun recordings: `problem2/outputs/*.rrd`, e.g. `pixi run rerun problem2/outputs/trajectories_3d_optimized.rrd`
+
 
 ---
 
